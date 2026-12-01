@@ -85,6 +85,13 @@ type EstimateTransactionRequest struct {
 	ToAddress string `json:"to_address,omitempty"`
 	Value     string `json:"value,omitempty"`    // BASE units, e.g. wei
 	Contract  string `json:"contract,omitempty"` // token contract for TxTypeToken
+
+	// Full quotes sending the whole spendable balance of FromAddress: leave
+	// Value empty, and the response's Value is the amount to sign. Bitcoin,
+	// Litecoin, Bitcoin Cash and Dogecoin, TxTypeNative only; other networks
+	// and types are refused with CodeFullEstimateUnsupported, a Value set
+	// alongside with CodeValueNotAllowedWithFull.
+	Full bool `json:"full,omitempty"`
 }
 
 // EstimateTransactionResponse is what /transaction/estimate returns: a fee
@@ -107,6 +114,14 @@ type EstimateTransactionResponse struct {
 	Required string `json:"required"`
 	// RequiredFiat is Required in USD — "" when the rate is unavailable.
 	RequiredFiat string `json:"required_fiat"`
+
+	// Full estimate only (request Full); "" otherwise. Value is the amount to
+	// sign, in base units: the spendable balance less EstimatedFee — pass it as
+	// SignTransactionRequest.Value with the same network and addresses.
+	// Sendable is Value in the native coin, human units. Required is then the
+	// spendable balance itself (Sendable + EstimatedFee).
+	Value    string `json:"value,omitempty"`
+	Sendable string `json:"sendable,omitempty"`
 
 	// TRON-only fee breakdown, human TRX (Energy in energy units). The API
 	// omits these entirely on other chains, so they decode as "" / 0 there.

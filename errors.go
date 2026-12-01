@@ -153,10 +153,23 @@ const (
 	// CodeContractEstimateUnsupported — Transactions.Estimate with
 	// TxTypeContract: contract calls have no fee-quote mode.
 	CodeContractEstimateUnsupported = "CONTRACT_ESTIMATE_UNSUPPORTED"
+	// CodeFullEstimateUnsupported — Transactions.Estimate with Full on a
+	// network other than Bitcoin, Litecoin, Bitcoin Cash or Dogecoin, or with
+	// a type other than TxTypeNative (HTTP 400).
+	CodeFullEstimateUnsupported = "FULL_ESTIMATE_UNSUPPORTED"
+	// CodeValueNotAllowedWithFull — Transactions.Estimate with both Full and
+	// Value: with Full the estimate returns the value (HTTP 400).
+	CodeValueNotAllowedWithFull = "VALUE_NOT_ALLOWED_WITH_FULL"
 	// CodeInsufficientBalance — Transactions.Estimate or Transactions.Sign of a
 	// token transfer: from_address holds less of the token than Value (HTTP
 	// 400). Transactions.Execute reports it as
-	// "PREFLIGHT_FAILED: insufficient_balance".
+	// "PREFLIGHT_FAILED: insufficient_balance". On Bitcoin, Litecoin, Bitcoin
+	// Cash and Dogecoin the code carries amounts in base units, so compare
+	// with strings.HasPrefix: "INSUFFICIENT_BALANCE: spendable <n>, required
+	// <n> including fee <n>" (Value plus fee exceeds the spendable balance;
+	// spendable − fee is the most the wallet can send) or, with Full,
+	// "INSUFFICIENT_BALANCE: spendable <n>, fee <n>" (the balance does not
+	// cover the fee and an output the network accepts).
 	CodeInsufficientBalance = "INSUFFICIENT_BALANCE"
 	// CodeSimulationReverted — EVM Transactions.Sign: the transaction reverted
 	// in simulation (HTTP 400). The contract's reason may follow

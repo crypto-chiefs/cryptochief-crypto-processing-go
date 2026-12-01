@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Send the whole balance of a Bitcoin, Litecoin, Bitcoin Cash or Dogecoin wallet: `EstimateTransactionRequest.Full` quotes it without `Value`, and `EstimateTransactionResponse.Value` (base units, the amount to sign) and `Sendable` (native coin) carry the result.
+- Error codes `CodeFullEstimateUnsupported`, `CodeValueNotAllowedWithFull`; with `Full`, `CodeInsufficientBalance` arrives as `INSUFFICIENT_BALANCE: spendable <n>, fee <n>`.
+
 ## [0.16.1] — 2026-10-26
 
 - Solana account metas in contract calls are sent as `address`, the field the API reads. New field `SolanaAccount.Address`; `Pubkey` is deprecated and sent as `address`.

@@ -241,6 +241,92 @@ func TestTransactions_EstimateContractUnsupported(t *testing.T) {
 	}
 }
 
+// TestTransactions_EstimateFullWireShape: a full estimate sends full:true and
+// no value, and decodes the value to sign and the sendable amount.
+func TestTransactions_EstimateFullWireShape(t *testing.T) {
+	const addr = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"
+	const addr2 = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+	var sent sentRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = (&recorder{}).capture(r)
+		_, _ = io.WriteString(w, `{"network":"BTC_MAINNET","chain_family":"BTC_UTXO","type":"native","from_address":"`+addr+`","to_address":"`+addr2+`","estimated_fee":"0.0000033","estimated_fee_fiat":"0.302181","required":"0.06644202","required_fiat":"6084.095771","value":"6643872","sendable":"0.06643872"}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	c, _ := New("m", "k", WithBaseURL(srv.URL), WithRetries(0))
+	out, err := c.Transactions.Estimate(context.Background(), &EstimateTransactionRequest{
+		Network:     ChainBTCMainnet,
+		FromAddress: addr,
+		Type:        TxTypeNative,
+		ToAddress:   addr2,
+		Full:        true,
+	})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	want := `{"from_address":"` + addr + `","full":true,"network":"BTC_MAINNET","to_address":"` + addr2 + `","type":"native"}`
+	if !reflect.DeepEqual(jsonValue(t, sent.Body), jsonValue(t, []byte(want))) {
+		t.Errorf("body = %s, want %s", sent.Body, want)
+	}
+	if out.Value != "6643872" {
+		t.Errorf("Value: %q", out.Value)
+	}
+	if out.Sendable != "0.06643872" {
+		t.Errorf("Sendable: %q", out.Sendable)
+	}
+	if out.Required != "0.06644202" || out.EstimatedFee != "0.0000033" {
+		t.Errorf("Required/EstimatedFee: %q/%q", out.Required, out.EstimatedFee)
+	}
+}
+
+// TestEstimateTransactionRequest_FullOmitted: without Full the field stays off
+// the wire, and the response decodes Value and Sendable as "".
+func TestEstimateTransactionRequest_FullOmitted(t *testing.T) {
+	b, err := json.Marshal(EstimateTransactionRequest{Network: ChainBTCMainnet, FromAddress: "a", Type: TxTypeNative, ToAddress: "b", Value: "1000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "full") {
+		t.Errorf("full must be omitted when false: %s", b)
+	}
+	var out EstimateTransactionResponse
+	if err := json.Unmarshal([]byte(`{"network":"BTC_MAINNET","estimated_fee":"0.0000033","required":"0.0000043"}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Value != "" || out.Sendable != "" {
+		t.Errorf("Value/Sendable must be empty without full: %q/%q", out.Value, out.Sendable)
+	}
+}
+
+// TestTransactions_EstimateFullRefusals: the full-mode refusals reach the
+// caller as stable codes; the full-mode INSUFFICIENT_BALANCE carries amounts.
+func TestTransactions_EstimateFullRefusals(t *testing.T) {
+	cases := []struct{ msg, code string }{
+		{"FULL_ESTIMATE_UNSUPPORTED", CodeFullEstimateUnsupported},
+		{"VALUE_NOT_ALLOWED_WITH_FULL", CodeValueNotAllowedWithFull},
+		{"INSUFFICIENT_BALANCE: spendable 400, fee 330", CodeInsufficientBalance},
+	}
+	for _, tc := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"ok":false,"error":"SERVICE_ERROR","msg":"`+tc.msg+`"}`)
+		}))
+		c, _ := New("m", "k", WithBaseURL(srv.URL), WithRetries(0))
+		_, err := c.Transactions.Estimate(context.Background(), &EstimateTransactionRequest{
+			Network: ChainBTCMainnet, FromAddress: "a", Type: TxTypeNative, ToAddress: "b", Full: true,
+		})
+		srv.Close()
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("%s: err = %v, want *APIError", tc.msg, err)
+		}
+		if !strings.HasPrefix(apiErr.Code, tc.code) || apiErr.HTTPStatus != http.StatusBadRequest {
+			t.Errorf("%s: Code = %q, HTTPStatus = %d", tc.msg, apiErr.Code, apiErr.HTTPStatus)
+		}
+	}
+}
+
 // TestSolanaAccount_WireAddress: an account meta goes out as address; the
 // deprecated Pubkey is sent as address when Address is empty.
 func TestSolanaAccount_WireAddress(t *testing.T) {
