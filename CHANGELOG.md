@@ -1,9 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.17.0] — 2026-12-02
 
 - Send the whole balance of a Bitcoin, Litecoin, Bitcoin Cash or Dogecoin wallet: `EstimateTransactionRequest.Full` quotes it without `Value`, and `EstimateTransactionResponse.Value` (base units, the amount to sign) and `Sendable` (native coin) carry the result.
-- Error codes `CodeFullEstimateUnsupported`, `CodeValueNotAllowedWithFull`; with `Full`, `CodeInsufficientBalance` arrives as `INSUFFICIENT_BALANCE: spendable <n>, fee <n>`.
+- Error codes `CodeFullEstimateUnsupported`, `CodeValueNotAllowedWithFull`; with `Full`, `CodeInsufficientBalance` arrives as `INSUFFICIENT_BALANCE: spendable <n>, fee <n>` (without `Full` on Bitcoin, Litecoin, Bitcoin Cash and Dogecoin, `INSUFFICIENT_BALANCE: spendable <n>, required <n> including fee <n>`; a `Full` estimate returns the exact maximum to send in `EstimateTransactionResponse.Value`).
+- Error code `CodeValueBelowDustLimit` (match by prefix): `Transactions.Estimate` and `Transactions.Sign` on Bitcoin, Litecoin, Bitcoin Cash and Dogecoin refuse `Value` below the network's minimum output (`VALUE_BELOW_DUST_LIMIT: value <n>, minimum <n>`, HTTP 400; 546 base units on BTC/LTC/BCH, 100000 on DOGE); a payout (`system_fail`) or withdrawal (`failed`) with such an amount finishes with `error_reason` `VALUE_BELOW_DUST_LIMIT`.
 
 ## [0.16.1] — 2026-10-26
 
