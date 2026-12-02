@@ -301,10 +301,14 @@ func TestEstimateTransactionRequest_FullOmitted(t *testing.T) {
 // TestTransactions_EstimateFullRefusals: the full-mode refusals reach the
 // caller as stable codes; the full-mode INSUFFICIENT_BALANCE carries amounts.
 func TestTransactions_EstimateFullRefusals(t *testing.T) {
-	cases := []struct{ msg, code string }{
-		{"FULL_ESTIMATE_UNSUPPORTED", CodeFullEstimateUnsupported},
-		{"VALUE_NOT_ALLOWED_WITH_FULL", CodeValueNotAllowedWithFull},
-		{"INSUFFICIENT_BALANCE: spendable 400, fee 330", CodeInsufficientBalance},
+	cases := []struct {
+		msg   string
+		code  string
+		exact bool
+	}{
+		{"FULL_ESTIMATE_UNSUPPORTED", CodeFullEstimateUnsupported, true},
+		{"VALUE_NOT_ALLOWED_WITH_FULL", CodeValueNotAllowedWithFull, true},
+		{"INSUFFICIENT_BALANCE: spendable 400, fee 330", CodeInsufficientBalance, false},
 	}
 	for _, tc := range cases {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -321,8 +325,17 @@ func TestTransactions_EstimateFullRefusals(t *testing.T) {
 		if !errors.As(err, &apiErr) {
 			t.Fatalf("%s: err = %v, want *APIError", tc.msg, err)
 		}
-		if !strings.HasPrefix(apiErr.Code, tc.code) || apiErr.HTTPStatus != http.StatusBadRequest {
-			t.Errorf("%s: Code = %q, HTTPStatus = %d", tc.msg, apiErr.Code, apiErr.HTTPStatus)
+		if apiErr.HTTPStatus != http.StatusBadRequest {
+			t.Errorf("%s: HTTPStatus = %d, want 400", tc.msg, apiErr.HTTPStatus)
+		}
+		if apiErr.Code != tc.msg {
+			t.Errorf("%s: Code = %q, want %q", tc.msg, apiErr.Code, tc.msg)
+		}
+		if tc.exact && apiErr.Code != tc.code {
+			t.Errorf("%s: Code = %q, want %q", tc.msg, apiErr.Code, tc.code)
+		}
+		if !tc.exact && !strings.HasPrefix(apiErr.Code, tc.code) {
+			t.Errorf("%s: Code = %q, want prefix %q", tc.msg, apiErr.Code, tc.code)
 		}
 	}
 }

@@ -180,7 +180,8 @@ const (
 	// compare with strings.HasPrefix. The bare code (without a suffix) also
 	// appears as error_reason on a payout in system_fail (and its webhook) or a
 	// withdrawal in failed: nothing was sent and the reserved funds are
-	// available again.
+	// available again. Create a new payout with a new order_id (or a new
+	// withdrawal) for an amount at or above the minimum.
 	CodeValueBelowDustLimit = "VALUE_BELOW_DUST_LIMIT"
 	// CodeSimulationReverted — EVM Transactions.Sign: the transaction reverted
 	// in simulation (HTTP 400). The contract's reason may follow
