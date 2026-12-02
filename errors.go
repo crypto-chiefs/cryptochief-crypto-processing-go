@@ -166,11 +166,22 @@ const (
 	// "PREFLIGHT_FAILED: insufficient_balance". On Bitcoin, Litecoin, Bitcoin
 	// Cash and Dogecoin the code carries amounts in base units, so compare
 	// with strings.HasPrefix: "INSUFFICIENT_BALANCE: spendable <n>, required
-	// <n> including fee <n>" (Value plus fee exceeds the spendable balance;
-	// spendable − fee is the most the wallet can send) or, with Full,
-	// "INSUFFICIENT_BALANCE: spendable <n>, fee <n>" (the balance does not
-	// cover the fee and an output the network accepts).
+	// <n> including fee <n>" (Value plus fee exceeds the spendable balance) or,
+	// with Full, "INSUFFICIENT_BALANCE: spendable <n>, fee <n>" (the spendable
+	// balance does not cover the fee and the minimum output). For the exact
+	// maximum the wallet can send, call Transactions.Estimate with Full: true
+	// and read EstimateTransactionResponse.Value.
 	CodeInsufficientBalance = "INSUFFICIENT_BALANCE"
+	// CodeValueBelowDustLimit — Transactions.Estimate or Transactions.Sign on
+	// Bitcoin, Litecoin, Bitcoin Cash or Dogecoin (including testnets): Value
+	// is below the network's minimum output — 546 base units on Bitcoin,
+	// Litecoin and Bitcoin Cash, 100000 on Dogecoin (HTTP 400). Nothing was
+	// signed. Arrives as "VALUE_BELOW_DUST_LIMIT: value <n>, minimum <n>";
+	// compare with strings.HasPrefix. The bare code (without a suffix) also
+	// appears as error_reason on a payout in system_fail (and its webhook) or a
+	// withdrawal in failed: nothing was sent and the reserved funds are
+	// available again.
+	CodeValueBelowDustLimit = "VALUE_BELOW_DUST_LIMIT"
 	// CodeSimulationReverted — EVM Transactions.Sign: the transaction reverted
 	// in simulation (HTTP 400). The contract's reason may follow
 	// ("SIMULATION_REVERTED: <reason>"); compare with strings.HasPrefix.

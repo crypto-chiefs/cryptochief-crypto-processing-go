@@ -327,6 +327,85 @@ func TestTransactions_EstimateFullRefusals(t *testing.T) {
 	}
 }
 
+// TestTransactions_ValueBelowDustLimit: Estimate and Sign refuse an output
+// below the network's dust limit with HTTP 400 and the full
+// "VALUE_BELOW_DUST_LIMIT: value <n>, minimum <n>" code (not retryable).
+func TestTransactions_ValueBelowDustLimit(t *testing.T) {
+	t.Run("Estimate", func(t *testing.T) {
+		const msg = "VALUE_BELOW_DUST_LIMIT: value 545, minimum 546"
+		var sent sentRequest
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sent = (&recorder{}).capture(r)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"SERVICE_ERROR","msg":"`+msg+`","ok":false}`)
+		}))
+		t.Cleanup(srv.Close)
+
+		c, _ := New("m", "k", WithBaseURL(srv.URL), WithRetries(0))
+		_, err := c.Transactions.Estimate(context.Background(), &EstimateTransactionRequest{
+			Network:     ChainBTCMainnet,
+			FromAddress: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+			Type:        TxTypeNative,
+			ToAddress:   "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+			Value:       "545",
+		})
+		if sent.URLPath != "/v1/transaction/estimate" {
+			t.Errorf("path = %q, want /v1/transaction/estimate", sent.URLPath)
+		}
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("err = %v, want *APIError", err)
+		}
+		if apiErr.HTTPStatus != http.StatusBadRequest {
+			t.Errorf("HTTPStatus = %d, want 400", apiErr.HTTPStatus)
+		}
+		if apiErr.Code != msg || !strings.HasPrefix(apiErr.Code, CodeValueBelowDustLimit) {
+			t.Errorf("Code = %q, want %q (prefix %q)", apiErr.Code, msg, CodeValueBelowDustLimit)
+		}
+		if IsRetryable(err) {
+			t.Error("IsRetryable = true, want false")
+		}
+	})
+
+	t.Run("Sign", func(t *testing.T) {
+		const msg = "VALUE_BELOW_DUST_LIMIT: value 99999, minimum 100000"
+		var sent sentRequest
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sent = (&recorder{}).capture(r)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"SERVICE_ERROR","msg":"`+msg+`","ok":false}`)
+		}))
+		t.Cleanup(srv.Close)
+
+		c, _ := New("m", "k", WithBaseURL(srv.URL), WithRetries(0))
+		_, err := c.Transactions.Sign(context.Background(), &SignTransactionRequest{
+			Network:     ChainDogecoin,
+			FromAddress: "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L",
+			Type:        TxTypeNative,
+			ToAddress:   "D7Y55r6Yoc1G8EECxkQ6SuSjTgGJJ7M6yD",
+			Value:       "99999",
+		})
+		if sent.URLPath != "/v1/transaction/signature" {
+			t.Errorf("path = %q, want /v1/transaction/signature", sent.URLPath)
+		}
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("err = %v, want *APIError", err)
+		}
+		if apiErr.HTTPStatus != http.StatusBadRequest {
+			t.Errorf("HTTPStatus = %d, want 400", apiErr.HTTPStatus)
+		}
+		if apiErr.Code != msg || !strings.HasPrefix(apiErr.Code, CodeValueBelowDustLimit) {
+			t.Errorf("Code = %q, want %q (prefix %q)", apiErr.Code, msg, CodeValueBelowDustLimit)
+		}
+		if IsRetryable(err) {
+			t.Error("IsRetryable = true, want false")
+		}
+	})
+}
+
 // TestSolanaAccount_WireAddress: an account meta goes out as address; the
 // deprecated Pubkey is sent as address when Address is empty.
 func TestSolanaAccount_WireAddress(t *testing.T) {
