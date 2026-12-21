@@ -24,7 +24,7 @@ error codes.
   and TRON, Anchor + Borsh for Solana, Jetton / NFT / comment helpers for TON.
 - **Local RSA decryption** of generated wallet private keys (opt-in).
 - Stable error codes, `errors.Is`-friendly sentinels, automatic retry of
-  502, 503, 504 and network errors.
+  502, 503, 504, temporary 429 and network errors.
 - Arbitrary-precision amounts via `math/big` — no `float64`, ever.
 - Webhook verification + generic typed `http.Handler` middleware.
 - Polling helpers that block until a payout / transaction / pay-in is terminal.
@@ -675,9 +675,12 @@ if errors.As(err, &apiErr) {
 `errors.Is(err, cryptochief.ErrInsufficientFunds)` works too — the package
 exposes sentinel `*APIError` values for the same codes.
 
-The client retries network errors and HTTP 502, 503 and 504 (`WithRetries`);
-any other status is returned without a retry. `cryptochief.IsRetryable(err)`
-applies the same rule.
+The client retries network errors, HTTP 502, 503 and 504, and HTTP 429 whose
+`OriginalStatus` is 502, 503 or 504 or whose `Code` is `PAYOUT_FUNDS_BUSY` or
+starts with `FAILED_TO_` (`WithRetries`); any other status, including any other
+429, is returned without a retry. `OriginalStatus` is the real status of a
+failure the gateway answered with another one (0 when absent).
+`cryptochief.IsRetryable(err)` applies the same rule.
 
 `Code` is read from either error format:
 
@@ -713,7 +716,7 @@ nanoTON decimal string `AttachedTON` and friends expect.
 c, err := cryptochief.New("MERCHANT_ID", "API_KEY",
     cryptochief.WithBaseURL("https://api-processing.crypto-chief.com"), // default
     cryptochief.WithHTTPClient(&http.Client{Timeout: 60 * time.Second}),
-    cryptochief.WithRetries(3),                          // 502, 503, 504 + network errors
+    cryptochief.WithRetries(3),                          // 502, 503, 504, temporary 429 + network errors
     cryptochief.WithRetryBackoff(200*time.Millisecond, 5*time.Second),
     cryptochief.WithUserAgent("my-service/1.0"),
     cryptochief.WithLogger(slog.Default()),
@@ -798,7 +801,7 @@ processed sequentially so the double-spend invariant holds.
 
 Both `BatchEstimate` and `BatchExecute` return `BatchItemResult` items with
 an optional `HTTPStatus` (`*int`, nil when omitted). `item.IsRetryable()` is
-true only for `HTTPStatus=502`; retry execute items with the same `OrderID`.
+true only for `HTTPStatus` 502 or 429; retry execute items with the same `OrderID`.
 
 **How do I call a smart contract (ERC-20, Uniswap) without encoding calldata?**
 `c.Transactions.SignEVMCall(...)`, or `ERC20Transfer` for a token-transfer

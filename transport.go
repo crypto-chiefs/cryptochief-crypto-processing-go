@@ -19,7 +19,18 @@ const (
 	headerMerchant       = "Merchant"
 	headerNonce          = "X-CC-Nonce"
 	headerIdempotencyKey = "Idempotency-Key"
+	headerOriginalStatus = "X-CC-Original-Status"
 )
+
+// parseOriginalStatus reads X-CC-Original-Status: an HTTP status of three
+// digits, or 0 when the value is empty or anything else.
+func parseOriginalStatus(v string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 100 || n > 599 {
+		return 0
+	}
+	return n
+}
 
 // ErrIdempotencyKey is returned by a call whose context carries an idempotency
 // key that cannot be sent as it is.
@@ -111,7 +122,8 @@ func (c *Client) Request(ctx context.Context, method, path string, in, out any) 
 
 // send is the single transport entry point. It encodes in with encoding/json
 // (nil gives an empty body), signs each attempt, sends the request, retries
-// network errors and HTTP 502, 503 and 504, parses the response envelope, and
+// network errors, HTTP 502, 503 and 504 and the 429 answers [IsRetryable]
+// accepts, parses the response envelope, and
 // unmarshals success into out (which may be nil for endpoints that return
 // only a status field).
 //
@@ -221,6 +233,7 @@ func (c *Client) send(ctx context.Context, method, path string, in, out any) err
 		}
 
 		apiErr := parseAPIError(resp.StatusCode, body)
+		apiErr.OriginalStatus = parseOriginalStatus(resp.Header.Get(headerOriginalStatus))
 		// Clock skew: set the offset from server_time and repeat once, outside
 		// the retry budget.
 		if !clockAdjusted && apiErr.Code == CodeSignatureTimestampOutOfRange {
@@ -237,7 +250,8 @@ func (c *Client) send(ctx context.Context, method, path string, in, out any) err
 				continue
 			}
 		}
-		// Only 502, 503 and 504 are retried; every other status is returned.
+		// Only the failures IsRetryable accepts are retried; every other
+		// status is returned.
 		if IsRetryable(apiErr) {
 			lastErr = apiErr
 			continue

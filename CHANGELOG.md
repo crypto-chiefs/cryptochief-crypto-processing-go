@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Automatic retries also cover HTTP 429 with `X-CC-Original-Status` 502, 503 or 504 and 429 with the code `PAYOUT_FUNDS_BUSY` or a code starting with `FAILED_TO_`; any other 429 is not retried. `IsRetryable` follows the same rule.
+- `APIError.OriginalStatus`: the real status of a failure the gateway answered with another status (0 when the header is absent).
+- `BatchItemResult.IsRetryable` is true for `http_status` 502 and 429.
+- Error codes `CodePayoutFundsBusy`, `CodeFailedToFetchLockedFunds`.
+
 ## [0.17.0] — 2026-12-02
 
 - Send the whole balance of a Bitcoin, Litecoin, Bitcoin Cash or Dogecoin wallet: `EstimateTransactionRequest.Full` quotes it without `Value`, and `EstimateTransactionResponse.Value` (base units, the amount to sign) and `Sendable` (native coin) carry the result.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 )
 
 // APIError is the typed form of a Crypto Chief error response.
@@ -56,6 +57,10 @@ type APIError struct {
 	// Raw is the raw response body for cases where the server returned
 	// something the client could not classify.
 	Raw []byte
+	// OriginalStatus is the real HTTP status of a failure the gateway
+	// answered with another status (X-CC-Original-Status); 0 when the header
+	// is absent or not a status.
+	OriginalStatus int
 
 	// serverTime is server_time of the response in Unix seconds, 0 if absent.
 	serverTime int64
@@ -192,6 +197,13 @@ const (
 	// the energy a second time (HTTP 400).
 	CodeIdempotencyKeyRequired = "IDEMPOTENCY_KEY_REQUIRED"
 	CodeNetworkError           = "NETWORK_ERROR"
+	// CodePayoutFundsBusy — another request is using the funds of the wallet
+	// (HTTP 429). A temporary failure: retried automatically.
+	CodePayoutFundsBusy = "PAYOUT_FUNDS_BUSY"
+	// CodeFailedToFetchLockedFunds — the funds held by active payouts could
+	// not be checked (HTTP 429). A temporary failure: retried automatically,
+	// like every code with the prefix FAILED_TO_.
+	CodeFailedToFetchLockedFunds = "FAILED_TO_FETCH_LOCKED_FUNDS"
 
 	// CodeNotFound — the object does not exist OR is not this project's; the two
 	// are deliberately indistinguishable.
@@ -261,8 +273,10 @@ var (
 )
 
 // IsRetryable reports whether the client retries err automatically: a network
-// error (no response, or a response body that could not be read) or HTTP 502,
-// 503 or 504. Every other status is not retryable. An error that is not an
+// error (no response, or a response body that could not be read), HTTP 502,
+// 503 or 504, or HTTP 429 with OriginalStatus 502, 503 or 504 or with the code
+// PAYOUT_FUNDS_BUSY or a code starting with FAILED_TO_. Every other status,
+// including any other 429, is not retryable. An error that is not an
 // [*APIError] is retryable when it is a [net.Error], the kind [http.Client]
 // returns for a failed request. Callers that retry at a higher level can use
 // it to apply the same rule.
@@ -276,6 +290,11 @@ func IsRetryable(err error) bool {
 		// is judged by its status whatever its code.
 		if apiErr.Code == CodeNetworkError && len(apiErr.Raw) == 0 {
 			return true
+		}
+		if apiErr.HTTPStatus == http.StatusTooManyRequests {
+			return retryableStatus(apiErr.OriginalStatus) ||
+				apiErr.Code == CodePayoutFundsBusy ||
+				strings.HasPrefix(apiErr.Code, "FAILED_TO_")
 		}
 		return retryableStatus(apiErr.HTTPStatus)
 	}

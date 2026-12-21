@@ -93,8 +93,8 @@ func pollUntilTerminal[T any](
 	for {
 		obj, err := fetch(ctx)
 		if err != nil {
-			// Keep polling after a network error or HTTP 502, 503, 504
-			// ([IsRetryable]); any other error ends the wait.
+			// Keep polling after an error [IsRetryable] accepts; any other
+			// error ends the wait.
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 				return last, err
 			}

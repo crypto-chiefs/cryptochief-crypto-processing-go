@@ -123,6 +123,7 @@ func TestBatchItemResult_IsRetryable(t *testing.T) {
 		{"408", 408, false},
 		{"500", 500, false},
 		{"502", 502, true},
+		{"429", 429, true},
 		{"503", 503, false},
 		{"504", 504, false},
 		{"unknown", 599, false},

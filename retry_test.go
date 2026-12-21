@@ -267,6 +267,117 @@ func TestTransport_NetworkErrorRetried(t *testing.T) {
 	})
 }
 
+func TestTransport_429Retried(t *testing.T) {
+	cases := []struct {
+		name         string
+		header       string
+		body         string
+		wantAttempts int
+		wantOriginal int
+	}{
+		{"original 502", "502", `{"ok":false,"error":"SERVICE_ERROR","msg":"upstream unavailable"}`, 4, 502},
+		{"original 503", "503", `{"ok":false,"error":"SERVICE_ERROR","msg":"upstream unavailable"}`, 4, 503},
+		{"original 504", "504", `{"ok":false,"error":"SERVICE_ERROR","msg":"upstream unavailable"}`, 4, 504},
+		{"header name in any case", "502", `{"ok":false,"error":"SERVICE_ERROR","msg":"upstream unavailable"}`, 4, 502},
+		{"PAYOUT_FUNDS_BUSY", "", `{"ok":false,"error":"SERVICE_ERROR","msg":"PAYOUT_FUNDS_BUSY"}`, 4, 0},
+		{"FAILED_TO_FETCH_LOCKED_FUNDS", "", `{"ok":false,"error":"SERVICE_ERROR","msg":"FAILED_TO_FETCH_LOCKED_FUNDS"}`, 4, 0},
+		{"RATE_LIMITED", "", `{"ok":false,"error":"RATE_LIMITED","msg":"too many requests"}`, 1, 0},
+		{"RESEND_TOO_SOON", "", `{"ok":false,"error":"RESEND_TOO_SOON","msg":"resent under a minute ago"}`, 1, 0},
+		{"original 500", "500", `{"ok":false,"error":"RATE_LIMITED","msg":"too many requests"}`, 1, 500},
+		{"malformed header", "bad", `{"ok":false,"error":"RATE_LIMITED","msg":"too many requests"}`, 1, 0},
+		{"empty header", "", `{"ok":false,"error":"RATE_LIMITED","msg":"too many requests"}`, 1, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				if tc.header != "" {
+					w.Header().Set("x-cc-original-status", tc.header)
+				}
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(srv.Close)
+
+			c := newRetryTestClient(t, srv.URL, 3)
+			_, err := c.Payouts.Info(context.Background(), "u1")
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.HTTPStatus != http.StatusTooManyRequests {
+				t.Fatalf("err = %v, want HTTP 429", err)
+			}
+			if n := int(hits.Load()); n != tc.wantAttempts {
+				t.Errorf("attempts: %d, want %d", n, tc.wantAttempts)
+			}
+			if apiErr.OriginalStatus != tc.wantOriginal {
+				t.Errorf("OriginalStatus = %d, want %d", apiErr.OriginalStatus, tc.wantOriginal)
+			}
+			if got := IsRetryable(err); got != (tc.wantAttempts > 1) {
+				t.Errorf("IsRetryable = %v, want %v", got, tc.wantAttempts > 1)
+			}
+		})
+	}
+}
+
+// A 422 is not retried even when it carries the header.
+func TestTransport_422WithOriginalStatusNotRetried(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("X-CC-Original-Status", "500")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"ok":false,"error":"SERVICE_ERROR","msg":"internal"}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := newRetryTestClient(t, srv.URL, 3)
+	_, err := c.Payouts.Info(context.Background(), "u1")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.HTTPStatus != http.StatusUnprocessableEntity || apiErr.OriginalStatus != 500 {
+		t.Fatalf("err = %v, want HTTP 422 with OriginalStatus 500", err)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("attempts: %d, want 1", n)
+	}
+	if IsRetryable(err) {
+		t.Error("IsRetryable = true, want false")
+	}
+}
+
+// A 429 that is retried succeeds on a later attempt with the same body and
+// Idempotency-Key, signed again.
+func TestTransport_429RetrySameBodyAndKey(t *testing.T) {
+	var hits atomic.Int32
+	var bodies, keys, sigs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		sigs = append(sigs, r.Header.Get(HeaderSignature))
+		if hits.Add(1) == 1 {
+			w.Header().Set("X-CC-Original-Status", "503")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"ok":false,"error":"SERVICE_ERROR","msg":"upstream unavailable"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"uuid":"u1","status":"paid"}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := newRetryTestClient(t, srv.URL, 3)
+	ctx := WithIdempotencyKey(context.Background(), "key-1")
+	if err := c.send(ctx, http.MethodPost, "/v1/payout/info", map[string]string{"uuid": "u1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 || bodies[0] != bodies[1] || keys[0] != "key-1" || keys[1] != "key-1" {
+		t.Fatalf("bodies %q keys %q", bodies, keys)
+	}
+	if sigs[0] == sigs[1] {
+		t.Error("the retry reused the signature")
+	}
+}
+
 func TestIsRetryable(t *testing.T) {
 	cases := []struct {
 		name string
@@ -279,6 +390,15 @@ func TestIsRetryable(t *testing.T) {
 		{"505", &APIError{HTTPStatus: 505, Code: "HTTP_505"}, false},
 		{"520", &APIError{HTTPStatus: 520, Code: "HTTP_520"}, false},
 		{"429", &APIError{HTTPStatus: 429, Code: "RATE_LIMITED"}, false},
+		{"429 original 502", &APIError{HTTPStatus: 429, Code: "RATE_LIMITED", OriginalStatus: 502}, true},
+		{"429 original 503", &APIError{HTTPStatus: 429, Code: CodeServiceError, OriginalStatus: 503}, true},
+		{"429 original 504", &APIError{HTTPStatus: 429, Code: CodeServiceError, OriginalStatus: 504}, true},
+		{"429 original 500", &APIError{HTTPStatus: 429, Code: "RATE_LIMITED", OriginalStatus: 500}, false},
+		{"429 PAYOUT_FUNDS_BUSY", &APIError{HTTPStatus: 429, Code: CodePayoutFundsBusy}, true},
+		{"429 FAILED_TO_FETCH_LOCKED_FUNDS", &APIError{HTTPStatus: 429, Code: CodeFailedToFetchLockedFunds}, true},
+		{"429 RESEND_TOO_SOON", &APIError{HTTPStatus: 429, Code: CodeResendTooSoon}, false},
+		{"422 original 502", &APIError{HTTPStatus: 422, Code: CodeServiceError, OriginalStatus: 502}, false},
+		{"400 PAYOUT_FUNDS_BUSY", &APIError{HTTPStatus: 400, Code: CodePayoutFundsBusy}, false},
 		{"400", &APIError{HTTPStatus: 400, Code: CodeInvalidParams}, false},
 		{"401", &APIError{HTTPStatus: 401, Code: CodeSignatureTimestampOutOfRange}, false},
 		{"404", &APIError{HTTPStatus: 404, Code: CodeNotFound}, false},

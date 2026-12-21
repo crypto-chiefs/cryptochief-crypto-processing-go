@@ -255,10 +255,11 @@ type BatchItemResult struct {
 	HTTPStatus *int `json:"http_status,omitempty"`
 }
 
-// IsRetryable reports whether the item's HTTPStatus is 502 (temporary failure).
-// Retry BatchExecute items with the same OrderID.
+// IsRetryable reports whether the item's HTTPStatus is 502 or 429 (temporary
+// failure). Retry BatchExecute items with the same OrderID.
 func (r BatchItemResult) IsRetryable() bool {
-	return r.HTTPStatus != nil && *r.HTTPStatus == http.StatusBadGateway
+	return r.HTTPStatus != nil &&
+		(*r.HTTPStatus == http.StatusBadGateway || *r.HTTPStatus == http.StatusTooManyRequests)
 }
 
 // BatchExecuteResponse is the response of /payout/batch/{estimate,execute}.
